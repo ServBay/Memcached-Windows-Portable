@@ -25,7 +25,7 @@ on:
       arch:
         description: 'Architecture'
         type: choice
-        options: [x64, x86]
+        options: [x64, arm64, x86]
         default: x64
       skip_tests:
         description: 'Skip `make test` / mc-crusher (BUILD_ONLY=1).'
@@ -37,6 +37,7 @@ permissions:
 
 jobs:
   build:
+    if: ${{ inputs.arch != 'arm64' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -131,6 +132,56 @@ jobs:
           name: Memcached ${{ inputs.memcached_version }} for Windows (${{ inputs.arch }})
           files: |
             release-assets/memcached-${{ inputs.memcached_version }}-${{ steps.cfg.outputs.winarch }}-mingw.zip
+            release-assets/*.sha256
+          draft: false
+          prerelease: false
+
+  build-arm64:
+    if: ${{ inputs.arch == 'arm64' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2 CLANGARM64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: true
+          install: >-
+            mingw-w64-clang-aarch64-clang
+            mingw-w64-clang-aarch64-lld
+            mingw-w64-clang-aarch64-libevent
+            mingw-w64-clang-aarch64-openssl
+            autoconf automake libtool make pkgconf zip
+
+      - name: Build native Windows ARM64 static memcached.exe (TLS + extstore)
+        run: |
+          set -euo pipefail
+          VER='${{ inputs.memcached_version }}'
+          ./autogen.sh
+          CFLAGS="-O2" LDFLAGS="-static" LIBS="-lcrypt32 -lws2_32 -liphlpapi" \
+            ./configure --enable-tls --enable-extstore --disable-docs
+          sed -i 's/-Werror//g' Makefile
+          make -j"$(nproc)" memcached.exe
+          python3 -c "import struct; d=open('memcached.exe','rb').read(4096); off=struct.unpack_from('<I',d,60)[0]; m=struct.unpack_from('<H',d,off+4)[0]; assert m==0xAA64, hex(m); print('Verified PE ARM64:', hex(m))"
+          ./memcached.exe -h | head -n 3
+          mkdir -p pkg/bin release-assets
+          cp memcached.exe pkg/bin/memcached.exe
+          ASSET="memcached-${VER}-winarm64-mingw.zip"
+          (cd pkg && zip -9 -r "../release-assets/${ASSET}" .)
+          (cd release-assets && sha256sum "${ASSET}" > "${ASSET}.sha256")
+
+      - name: Create Release (Windows ARM64)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: memcached-${{ inputs.memcached_version }}-win-arm64
+          name: Memcached ${{ inputs.memcached_version }} for Windows (arm64)
+          files: |
+            release-assets/memcached-${{ inputs.memcached_version }}-winarm64-mingw.zip
             release-assets/*.sha256
           draft: false
           prerelease: false
