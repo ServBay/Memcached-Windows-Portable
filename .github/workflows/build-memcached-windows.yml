@@ -156,14 +156,16 @@ jobs:
             mingw-w64-clang-aarch64-lld
             mingw-w64-clang-aarch64-libevent
             mingw-w64-clang-aarch64-openssl
-            autoconf automake libtool make pkgconf zip
+            autoconf automake libtool make pkgconf python zip
 
       - name: Build native Windows ARM64 static memcached.exe (TLS + extstore)
         run: |
           set -euo pipefail
           VER='${{ inputs.memcached_version }}'
           ./autogen.sh
-          CFLAGS="-O2" LDFLAGS="-static" LIBS="-lcrypt32 -lws2_32 -liphlpapi" \
+          SSL_STATIC_LIBS="$(pkg-config --static --libs openssl)"
+          echo "OpenSSL static libs: ${SSL_STATIC_LIBS}"
+          CFLAGS="-O2" LDFLAGS="-static" LIBS="${SSL_STATIC_LIBS} -lcrypt32 -lws2_32 -liphlpapi" \
             ./configure --enable-tls --enable-extstore --disable-docs
           sed -i 's/-Werror//g' Makefile
           make -j"$(nproc)" memcached.exe
